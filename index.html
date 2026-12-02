@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PH Template — Wusper</title>
+  <meta name="description" content="Customizable intro animation generator.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23000'/%3E%3Crect x='16' y='7' width='12' height='18' rx='4' fill='%23ff9000'/%3E%3Ctext x='4' y='22' font-family='Arial,sans-serif' font-weight='900' font-size='15' fill='%23fff'%3EP%3C/text%3E%3Ctext x='17.5' y='22' font-family='Arial,sans-serif' font-weight='900' font-size='14' fill='%23000'%3EH%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="4" width="20" height="16" rx="4"/>
+            <polygon points="10,8.5 16,12 10,15.5" fill="currentColor" stroke="none"/>
+          </svg>
+        </span>
+        <span class="brand-name">PH TEMPLATE</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnTheme" class="icon-btn" type="button" title="主題切換" aria-label="主題切換">
+          <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+          <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+        <a class="icon-btn" href="https://github.com/wusui1325-dotcom/wusper-PH-template" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/>
+          </svg>
+        </a>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="stage-section">
+        <div class="stage-frame" id="stageFrame">
+          <canvas id="stageCanvas" width="1280" height="720"></canvas>
+          <div class="rec-badge" id="recBadge" hidden>
+            <span class="rec-dot"></span>
+            <span>REC</span>
+          </div>
+        </div>
+
+        <div class="transport">
+          <button id="btnPlay" class="pill-btn primary" type="button">
+            <svg class="ico-play" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="6,4 20,12 6,20"/>
+            </svg>
+            <svg class="ico-pause" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16" rx="1"/>
+              <rect x="14" y="4" width="4" height="16" rx="1"/>
+            </svg>
+            <span id="playLabel">播放</span>
+          </button>
+
+          <button id="btnReplay" class="icon-btn" type="button" title="重播" aria-label="重播">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+          </button>
+
+          <div class="scrubber-wrap">
+            <input id="timeline" type="range" min="0" max="1000" value="1000" aria-label="時間軸">
+          </div>
+
+          <span class="timecode" id="timecode">0.0s</span>
+
+          <button id="btnSound" class="icon-btn active" type="button" title="音效" aria-label="音效">
+            <svg class="ico-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+            <svg class="ico-vol-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <line x1="23" y1="9" x2="17" y2="15"/>
+              <line x1="17" y1="9" x2="23" y2="15"/>
+            </svg>
+          </button>
+
+          <button id="btnFullscreen" class="icon-btn" type="button" title="全螢幕" aria-label="全螢幕">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9"/>
+              <polyline points="9 21 3 21 3 15"/>
+              <line x1="21" y1="3" x2="14" y2="10"/>
+              <line x1="3" y1="21" x2="10" y2="14"/>
+            </svg>
+          </button>
+        </div>
+      </section>
+
+      <aside class="dock">
+        <div class="panel">
+          <div class="field-row">
+            <label class="field">
+              <span class="field-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="4 7 4 4 20 4 20 7"/>
+                  <line x1="9" y1="20" x2="15" y2="20"/>
+                  <line x1="12" y1="4" x2="12" y2="20"/>
+                </svg>
+                <span>左側文字</span>
+              </span>
+              <input id="inputLeft" type="text" value="Wusper" maxlength="24" autocomplete="off" spellcheck="false">
+            </label>
+
+            <label class="field">
+              <span class="field-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="5" width="18" height="14" rx="4"/>
+                  <line x1="8" y1="12" x2="16" y2="12"/>
+                </svg>
+                <span>右側色塊</span>
+              </span>
+              <input id="inputRight" type="text" value="Hub" maxlength="24" autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="group">
+            <span class="field-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+              </svg>
+              <span>動畫風格</span>
+            </span>
+            <div class="seg-group" id="animGroup">
+              <button type="button" class="seg-btn active" data-anim="classic">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9"/>
+                  <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/>
+                </svg>
+                <span>經典</span>
+              </button>
+              <button type="button" class="seg-btn" data-anim="slide">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="5" y1="12" x2="19" y2="12"/>
+                  <polyline points="12 5 19 12 12 19"/>
+                </svg>
+                <span>滑入</span>
+              </button>
+              <button type="button" class="seg-btn" data-anim="glitch">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="2 12 6 12 9 4 15 20 18 12 22 12"/>
+                </svg>
+                <span>故障</span>
+              </button>
+              <button type="button" class="seg-btn" data-anim="zoom">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  <line x1="11" y1="8" x2="11" y2="14"/>
+                  <line x1="8" y1="11" x2="14" y2="11"/>
+                </svg>
+                <span>推鏡</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="group">
+            <span class="field-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="6" width="20" height="12" rx="2"/>
+              </svg>
+              <span>畫布比例</span>
+            </span>
+            <div class="seg-group cols-3" id="ratioGroup">
+              <button type="button" class="seg-btn active" data-ratio="16:9">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="20" height="12" rx="2"/></svg>
+                <span>16:9</span>
+              </button>
+              <button type="button" class="seg-btn" data-ratio="9:16">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2"/></svg>
+                <span>9:16</span>
+              </button>
+              <button type="button" class="seg-btn" data-ratio="1:1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                <span>1:1</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="group">
+            <span class="field-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/>
+                <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/>
+                <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>
+                <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/>
+                <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
+              </svg>
+              <span>色彩配置</span>
+            </span>
+            <div class="color-grid">
+              <label class="color-chip">
+                <input id="colorLeft" type="color" value="#ffffff">
+                <span class="swatch" id="swatchLeft"></span>
+                <span class="chip-label">左字</span>
+              </label>
+              <label class="color-chip">
+                <input id="colorBadge" type="color" value="#ff9000">
+                <span class="swatch" id="swatchBadge"></span>
+                <span class="chip-label">色塊</span>
+              </label>
+              <label class="color-chip">
+                <input id="colorRight" type="color" value="#000000">
+                <span class="swatch" id="swatchRight"></span>
+                <span class="chip-label">右字</span>
+              </label>
+              <label class="color-chip">
+                <input id="colorBg" type="color" value="#000000">
+                <span class="swatch" id="swatchBg"></span>
+                <span class="chip-label">背景</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="sliders">
+            <label class="slider-item">
+              <span class="slider-top">
+                <span class="field-head">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 20h16M6 16l6-12 6 12M8.5 12h7"/>
+                  </svg>
+                  <span>字級</span>
+                </span>
+                <span class="val" id="valSize">100%</span>
+              </span>
+              <input id="rangeSize" type="range" min="60" max="150" value="100">
+            </label>
+
+            <label class="slider-item">
+              <span class="slider-top">
+                <span class="field-head">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 14v4a2 2 0 0 0 2 2h4"/>
+                    <path d="M20 10V6a2 2 0 0 0-2-2h-4"/>
+                    <rect x="7" y="7" width="10" height="10" rx="3"/>
+                  </svg>
+                  <span>圓角</span>
+                </span>
+                <span class="val" id="valRadius">16px</span>
+              </span>
+              <input id="rangeRadius" type="range" min="0" max="48" value="16">
+            </label>
+
+            <label class="slider-item">
+              <span class="slider-top">
+                <span class="field-head">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"/>
+                    <polyline points="12 7 12 12 15 15"/>
+                  </svg>
+                  <span>速度</span>
+                </span>
+                <span class="val" id="valSpeed">1.0x</span>
+              </span>
+              <input id="rangeSpeed" type="range" min="70" max="150" value="100">
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="action-grid">
+            <button id="btnExportVideo" class="pill-btn primary" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="23 7 16 12 23 17 23 7"/>
+                <rect x="1" y="5" width="15" height="14" rx="2"/>
+              </svg>
+              <span id="exportVideoLabel">匯出影片</span>
+            </button>
+
+            <button id="btnExportPng" class="pill-btn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3"/>
+                <circle cx="8.5" cy="8.5" r="1.5"/>
+                <polyline points="21 15 16 10 5 21"/>
+              </svg>
+              <span>匯出圖片</span>
+            </button>
+
+            <button id="btnLayout" class="pill-btn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="18" rx="1.5"/>
+                <rect x="14" y="3" width="7" height="18" rx="1.5"/>
+              </svg>
+              <span id="layoutLabel">橫排</span>
+            </button>
+
+            <button id="btnReset" class="pill-btn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="1 4 1 10 7 10"/>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+              </svg>
+              <span>重設</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
