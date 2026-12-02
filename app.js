@@ -21,7 +21,7 @@
     '1:1':  { w: 1080, h: 1080, cls: 'ratio-1-1' },
   };
 
-  const BASE_DURATION = 2.95; // exact duration matching original intro clip
+  const BASE_DURATION = 2.95;
 
   const state = { ...DEFAULTS };
   let playing = false;
@@ -30,11 +30,88 @@
   let rafId = null;
   let lastFrameTime = 0;
 
-  // Audio state (loads intro.mp3 with fallback)
+  // Audio state: native <audio> for zero-fail preview + decoded AudioBuffer for WebM export
+  const introAudio = document.getElementById('introAudio');
+  let rawAudioPromise = null;
   let audioCtx = null;
   let audioBuffer = null;
-  let audioLoading = null;
-  let activeSource = null;
+  let activeExportSource = null;
+
+  function prefetchAudioBytes() {
+    if (!rawAudioPromise) {
+      rawAudioPromise = fetch('intro.mp3?v=3')
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .catch(() => null);
+    }
+    return rawAudioPromise;
+  }
+
+  function ensureAudioCtx() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  async function getDecodedAudioBuffer() {
+    if (audioBuffer) return audioBuffer;
+    const ac = ensureAudioCtx();
+    if (!ac) return null;
+    const bytes = await prefetchAudioBytes();
+    if (!bytes) return null;
+    try {
+      audioBuffer = await ac.decodeAudioData(bytes.slice(0));
+      return audioBuffer;
+    } catch {
+      return null;
+    }
+  }
+
+  function stopAudio() {
+    if (introAudio) {
+      try {
+        introAudio.pause();
+      } catch {}
+    }
+    if (activeExportSource) {
+      try { activeExportSource.stop(); } catch {}
+      try { activeExportSource.disconnect(); } catch {}
+      activeExportSource = null;
+    }
+  }
+
+  function startPreviewAudio(startProgress) {
+    stopAudio();
+    if (!state.sound || !introAudio) return;
+    try {
+      const offset = state.anim === 'logo'
+        ? Math.min(2.85, 1.80 + startProgress * 1.15)
+        : Math.min(2.85, startProgress * BASE_DURATION);
+      introAudio.playbackRate = state.speed / 100;
+      introAudio.currentTime = Math.max(0, offset);
+      const p = introAudio.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {}
+  }
+
+  function startExportAudio(destNode, buf) {
+    stopAudio();
+    if (!state.sound || !destNode || !buf) return;
+    const ac = ensureAudioCtx();
+    if (!ac) return;
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = state.speed / 100;
+    src.connect(destNode);
+    src.connect(ac.destination);
+    const offset = state.anim === 'logo' ? 1.80 : 0;
+    src.start(0, offset);
+    activeExportSource = src;
+  }
 
   // Elements
   const canvas = document.getElementById('stageCanvas');
@@ -82,7 +159,6 @@
     return base / (state.speed / 100);
   }
 
-  // Math & easing helpers
   function clamp01(v) {
     return v < 0 ? 0 : v > 1 ? 1 : v;
   }
@@ -123,77 +199,11 @@
     c.closePath();
   }
 
-  // Audio Engine (loads real intro.mp3)
-  function ensureAudioCtx() {
-    if (!audioCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      audioCtx = new AC();
-    }
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume();
-    }
-    return audioCtx;
-  }
-
-  async function loadAudioBuffer() {
-    if (audioBuffer) return audioBuffer;
-    if (audioLoading) return audioLoading;
-    audioLoading = (async () => {
-      try {
-        const res = await fetch('intro.mp3');
-        if (!res.ok) return null;
-        const arr = await res.arrayBuffer();
-        const ac = ensureAudioCtx();
-        audioBuffer = await ac.decodeAudioData(arr);
-        return audioBuffer;
-      } catch {
-        return null;
-      }
-    })();
-    return audioLoading;
-  }
-
-  function stopAudio() {
-    if (activeSource) {
-      try { activeSource.stop(); } catch {}
-      try { activeSource.disconnect(); } catch {}
-      activeSource = null;
-    }
-  }
-
-  async function startAudio(destNode, startProgress = 0) {
-    stopAudio();
-    if (!state.sound) return;
-    const ac = ensureAudioCtx();
-    const buf = await loadAudioBuffer();
-    if (!buf) return;
-
-    const src = ac.createBufferSource();
-    src.buffer = buf;
-    const rate = state.speed / 100;
-    src.playbackRate.value = rate;
-
-    if (destNode) {
-      src.connect(destNode);
-    }
-    src.connect(ac.destination);
-
-    const startOffset = state.anim === 'logo'
-      ? Math.min(buf.duration - 0.05, 1.80 + startProgress * 1.15)
-      : Math.min(buf.duration - 0.05, startProgress * BASE_DURATION);
-
-    src.start(0, Math.max(0, startOffset));
-    activeSource = src;
-  }
-
-  // =========================================================
   // STAGE 1: ● REC Blinking & Vertical Drop-Squash (0.00 - 0.85s)
-  // =========================================================
   function drawStageRec(t, W, H, unit) {
     const recText = (state.rec || 'REC').trim() || 'REC';
     const fontSize = unit * 0.135;
-    const font = `800 ${fontSize}px "Helvetica Neue", Arial, "Inter", "Noto Sans TC", sans-serif`;
-    ctx.font = font;
+    ctx.font = `800 ${fontSize}px "Helvetica Neue", Arial, "Inter", "Noto Sans TC", sans-serif`;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
 
@@ -204,14 +214,9 @@
     const cx = W / 2;
     const cy = H / 2;
 
-    // Fade in 0.00 -> 0.22
-    const fadeIn = t < 0.22 ? lerp(0.45, 1.0, easeOutCubic(t / 0.22)) : 1.0;
-
-    // Dot blink schedule matching reference clip:
-    // OFF 0.00-0.28, ON 0.28-0.50, OFF 0.50-0.65, ON 0.65-0.85
+    const fadeIn = t < 0.22 ? lerp(0.55, 1.0, easeOutCubic(t / 0.22)) : 1.0;
     const dotOn = (t >= 0.28 && t < 0.50) || (t >= 0.65);
 
-    // Drop & squash transition 0.76 -> 0.85
     const dropT = clamp01((t - 0.76) / 0.09);
     const dropY = easeInCubic(dropT) * (unit * 0.16);
     const scaleY = lerp(1.0, 0.22, easeInCubic(dropT));
@@ -224,7 +229,6 @@
     ctx.globalAlpha = alpha;
     ctx.fillStyle = state.colorBadge;
 
-    // Subtle vertical motion-blur ghost during drop
     if (dropT > 0.05) {
       ctx.save();
       ctx.globalAlpha = alpha * 0.35;
@@ -249,9 +253,7 @@
     ctx.restore();
   }
 
-  // =========================================================
   // STAGE 2: Laptop + Upload Circle Arrow (0.85 - 1.48s)
-  // =========================================================
   function drawStageLaptop(t, W, H, unit) {
     const cx = W / 2;
     const cy = H / 2;
@@ -261,18 +263,13 @@
     const strokeW = Math.max(4, unit * 0.015);
     const baseY = cy + lh / 2;
 
-    // 0.85-0.94: unfold laptop
     const openT = easeOutBack(clamp01((t - 0.85) / 0.09), 1.1);
-    // 0.94-1.06: circle rises inside screen
     const circleRiseT = easeOutCubic(clamp01((t - 0.94) / 0.11));
-    // 1.04-1.15: arrow punches up inside circle
     const arrowT = easeOutBack(clamp01((t - 1.04) / 0.11), 1.3);
-    // 1.34-1.48: laptop walls collapse & morph into play circle
     const collapseT = easeInCubic(clamp01((t - 1.34) / 0.14));
 
     ctx.save();
 
-    // Laptop frame (screen + base)
     const wallAlpha = 1 - collapseT;
     if (wallAlpha > 0.01) {
       ctx.save();
@@ -288,18 +285,15 @@
       const sx = cx - curW / 2;
       const sy = baseY - curH;
 
-      // Screen frame
       roundRectPath(ctx, sx, sy, curW, curH, strokeW * 1.3);
       ctx.stroke();
 
-      // Laptop base bar
       const curBaseW = baseW * (1 - collapseT * 0.55);
       roundRectPath(ctx, cx - curBaseW / 2, baseY - strokeW * 0.25, curBaseW, strokeW * 1.45, strokeW * 0.7);
       ctx.fill();
       ctx.restore();
     }
 
-    // Solid orange circle + black upload arrow inside
     if (t >= 0.93) {
       const circleR = unit * 0.078 * lerp(1.0, 0.92, collapseT);
       const screenClipTop = baseY - lh + strokeW * 0.6;
@@ -317,20 +311,16 @@
       const curY = lerp(startY, targetY, circleRiseT);
 
       ctx.translate(cx, curY);
-
-      // Motion blur vertical smear during collapse->morph
       if (collapseT > 0.2) {
         const stretch = 1 + collapseT * 0.38;
         ctx.scale(1 / Math.sqrt(stretch), stretch);
       }
 
-      // Solid circle
       ctx.fillStyle = state.colorBadge;
       ctx.beginPath();
       ctx.arc(0, 0, circleR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Black upward upload arrow inside circle
       if (t >= 1.02) {
         ctx.save();
         ctx.beginPath();
@@ -339,12 +329,11 @@
 
         const arrowOffsetY = lerp(circleR * 1.5, 0, arrowT);
         ctx.translate(0, arrowOffsetY);
-        ctx.rotate(collapseT * Math.PI * 0.5); // rotates toward play triangle!
+        ctx.rotate(collapseT * Math.PI * 0.5);
 
         ctx.fillStyle = state.colorBg;
         const aw = circleR * 0.92;
         const ah = circleR * 0.96;
-        // Arrowhead + stem
         ctx.beginPath();
         ctx.moveTo(0, -ah * 0.58);
         ctx.lineTo(aw * 0.56, ah * 0.06);
@@ -364,9 +353,7 @@
     ctx.restore();
   }
 
-  // =========================================================
   // STAGE 3: Play Button + Cursor Click (1.48 - 1.98s)
-  // =========================================================
   function drawStagePlay(t, W, H, unit) {
     const cx = W / 2;
     const cy = H / 2;
@@ -374,24 +361,20 @@
     const strokeW = Math.max(3.5, unit * 0.012);
 
     const enterT = easeOutCubic(clamp01((t - 1.48) / 0.08));
-    // Cursor moves in from bottom-right 1.48 -> 1.80
     const cursorMoveT = easeInOutCubic(clamp01((t - 1.50) / 0.30));
-    // Click compression 1.80 -> 1.91
     const clickT = clamp01((t - 1.80) / 0.11);
     const clickScale = clickT > 0
       ? (clickT < 0.45 ? lerp(1.0, 0.86, clickT / 0.45) : lerp(0.86, 1.06, (clickT - 0.45) / 0.55))
       : 1.0;
-    // Exit 1.92 -> 1.98
     const exitT = clamp01((t - 1.92) / 0.06);
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.globalAlpha = enterT * (1 - exitT);
 
-    // Play circle + triangle
     ctx.save();
-    ctx.scale(clickScale * lerp(0.85, 1.0, enterT) * lerp(1.0, 1.25, exitT),
-              clickScale * lerp(0.85, 1.0, enterT) * lerp(1.0, 1.25, exitT));
+    const s = clickScale * lerp(0.85, 1.0, enterT) * lerp(1.0, 1.25, exitT);
+    ctx.scale(s, s);
 
     ctx.strokeStyle = state.colorBadge;
     ctx.lineWidth = strokeW;
@@ -399,7 +382,6 @@
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Solid play triangle
     ctx.fillStyle = state.colorBadge;
     const triR = r * 0.44;
     ctx.beginPath();
@@ -410,13 +392,8 @@
     ctx.fill();
     ctx.restore();
 
-    // Outlined orange mouse cursor pointer moving to center
-    const startX = r * 1.45;
-    const startY = r * 1.45;
-    const endX = r * 0.16;
-    const endY = r * 0.18;
-    const curX = lerp(startX, endX, cursorMoveT);
-    const curY = lerp(startY, endY, cursorMoveT);
+    const curX = lerp(r * 1.45, r * 0.16, cursorMoveT);
+    const curY = lerp(r * 1.45, r * 0.18, cursorMoveT);
     const cSize = unit * 0.068 * (clickT > 0 && clickT < 0.5 ? 0.9 : 1.0);
 
     ctx.save();
@@ -441,9 +418,7 @@
     ctx.restore();
   }
 
-  // =========================================================
   // STAGE 4: Iconic Logo Reveal + Badge Swing + Wide Subtitle (1.98 - 2.95s)
-  // =========================================================
   function drawStageLogo(t, W, H, unit) {
     const leftText = state.left || ' ';
     const rightText = state.right || ' ';
@@ -451,10 +426,6 @@
 
     let fontSize = Math.round(unit * 0.185 * (state.size / 100));
     const fontFamily = '"Helvetica Neue", Arial, "Inter", "Noto Sans TC", "PingFang TC", sans-serif';
-    ctx.font = `800 ${fontSize}px ${fontFamily}`;
-
-    let leftW = ctx.measureText(leftText).width;
-    let rightW = ctx.measureText(rightText).width;
 
     const calcMetrics = (fs) => {
       ctx.font = `800 ${fs}px ${fontFamily}`;
@@ -486,33 +457,26 @@
     const badgeX = startX + m.lw + m.gap;
     const badgeY = topY;
 
-    // Local timeline inside Stage 4 (0.00s -> 0.97s)
     const lt = Math.max(0, t - 1.98);
-    // Left text wipe reveal: 0.00 -> 0.25s
     const wipeT = easeOutCubic(clamp01(lt / 0.25));
-    // Subtitle reveal: 0.04 -> 0.34s
     const subRevealT = easeOutCubic(clamp01((lt - 0.04) / 0.30));
-    // Right badge swing-lock: 0.20 -> 0.42s
     const badgeT = clamp01((lt - 0.20) / 0.22);
 
     ctx.save();
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
 
-    // 1. Left Text with left-to-right wipe + orange leading slash
     if (wipeT > 0.001) {
       const clipW = m.lw * wipeT;
       ctx.save();
       ctx.beginPath();
       ctx.rect(startX - 8, topY - 12, clipW + 8, m.bh + 24);
       ctx.clip();
-
       ctx.font = `800 ${fontSize}px ${fontFamily}`;
       ctx.fillStyle = state.colorLeft;
       ctx.fillText(leftText, startX, logoCenterY + fontSize * 0.03);
       ctx.restore();
 
-      // Leading-edge orange accent during active wipe (matches frames 25-27!)
       if (wipeT > 0.02 && wipeT < 0.98) {
         ctx.save();
         ctx.beginPath();
@@ -525,7 +489,6 @@
       }
     }
 
-    // 2. Right Badge with snappy rotational swing-in & motion blur
     if (badgeT > 0.001) {
       const bScale = badgeT < 1 ? lerp(0.75, 1.0, easeOutBack(badgeT, 1.4)) : 1.0;
       const bAngle = badgeT < 1
@@ -553,7 +516,6 @@
         ctx.restore();
       };
 
-      // Motion-blur trails while swinging
       if (badgeT > 0.05 && badgeT < 0.78) {
         drawBadge(bAlpha * 0.24, -0.09, -6);
         drawBadge(bAlpha * 0.16, -0.15, -12);
@@ -561,13 +523,11 @@
       drawBadge(bAlpha, 0, 0);
     }
 
-    // 3. Wide-tracked Subtitle ("c o m m u n i t y") aligned across logo width
     if (subText && subRevealT > 0.001) {
       const chars = Array.from(subText);
       ctx.font = `600 ${subFontSize}px ${fontFamily}`;
       const subY = topY + m.bh + subGap + subFontSize * 0.35;
 
-      // Spread characters cleanly across ~92% of logo width
       const targetSpan = m.fullW * 0.94;
       const totalCharsW = chars.reduce((acc, ch) => acc + ctx.measureText(ch).width, 0);
       const spacing = chars.length > 1
@@ -598,7 +558,6 @@
     ctx.restore();
   }
 
-  // Master frame renderer
   function renderFrame(p) {
     const W = canvas.width;
     const H = canvas.height;
@@ -608,7 +567,6 @@
     ctx.fillRect(0, 0, W, H);
 
     if (state.anim === 'logo') {
-      // Map 0..1 directly to Stage 4 (1.98 -> 2.95s)
       const t = 1.98 + p * (BASE_DURATION - 1.98);
       drawStageLogo(t, W, H, unit);
       return;
@@ -650,18 +608,29 @@
     syncUI();
   }
 
-  async function startPlayback(fromStart = false, audioDest = null, onComplete = null) {
+  function startPlayback(fromStart = false, exportAudioOpts = null, onComplete = null) {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
     if (fromStart || progress >= 0.995) {
       progress = 0;
     }
     playing = true;
-    await startAudio(audioDest, progress);
-    lastFrameTime = performance.now();
+
+    if (exportAudioOpts) {
+      startExportAudio(exportAudioOpts.dest, exportAudioOpts.buf);
+    } else {
+      startPreviewAudio(progress);
+    }
+
+    renderFrame(progress);
     syncUI();
+    lastFrameTime = performance.now();
 
     function loop(now) {
       if (!playing) return;
-      const dt = (now - lastFrameTime) / 1000;
+      const dt = Math.max(0, (now - lastFrameTime) / 1000);
       lastFrameTime = now;
       progress = Math.min(1, progress + dt / getDuration());
       renderFrame(progress);
@@ -690,7 +659,6 @@
     renderFrame(progress);
   }
 
-  // Export WebM video with original audio track
   async function exportVideo() {
     if (recording) return;
     if (typeof MediaRecorder === 'undefined') {
@@ -699,20 +667,20 @@
     }
 
     stopPlayback();
+    ensureAudioCtx();
     recording = true;
     recBadge.hidden = false;
     btnExportVideo.disabled = true;
     exportVideoLabel.textContent = '錄製中…';
 
     try {
-      await loadAudioBuffer();
+      const buf = state.sound ? await getDecodedAudioBuffer() : null;
       const videoStream = canvas.captureStream(60);
       let combinedStream = videoStream;
       let audioDest = null;
 
-      if (state.sound && audioBuffer) {
-        const ac = ensureAudioCtx();
-        audioDest = ac.createMediaStreamDestination();
+      if (state.sound && buf && audioCtx) {
+        audioDest = audioCtx.createMediaStreamDestination();
         combinedStream = new MediaStream([
           ...videoStream.getVideoTracks(),
           ...audioDest.stream.getAudioTracks(),
@@ -740,11 +708,15 @@
       });
 
       recorder.start();
-      await startPlayback(true, audioDest, () => {
-        setTimeout(() => {
-          if (recorder.state !== 'inactive') recorder.stop();
-        }, 160);
-      });
+      startPlayback(
+        true,
+        audioDest && buf ? { dest: audioDest, buf } : null,
+        () => {
+          setTimeout(() => {
+            if (recorder.state !== 'inactive') recorder.stop();
+          }, 160);
+        }
+      );
 
       await donePromise;
       const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
@@ -773,7 +745,7 @@
     renderFrame(progress);
   }
 
-  // Event bindings
+  // Events
   btnTheme.addEventListener('click', () => {
     const html = document.documentElement;
     html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -877,6 +849,7 @@
 
   rangeSpeed.addEventListener('input', () => {
     state.speed = Number(rangeSpeed.value);
+    if (introAudio) introAudio.playbackRate = state.speed / 100;
     syncUI();
   });
 
@@ -917,6 +890,7 @@
   });
 
   // Init
+  prefetchAudioBytes();
   setRatio(state.ratio);
   syncUI();
   renderFrame(progress);
