@@ -1,17 +1,17 @@
 (() => {
   const DEFAULTS = {
     left: 'Wusper',
-    right: 'Hub',
-    anim: 'classic',
+    right: 'hub',
+    sub: 'community',
+    rec: 'REC',
+    anim: 'original',
     ratio: '16:9',
     colorLeft: '#ffffff',
     colorBadge: '#ff9000',
     colorRight: '#000000',
     colorBg: '#000000',
     size: 100,
-    radius: 16,
     speed: 100,
-    vertical: false,
     sound: true,
   };
 
@@ -21,18 +21,20 @@
     '1:1':  { w: 1080, h: 1080, cls: 'ratio-1-1' },
   };
 
-  const BASE_DURATION = 3.2; // seconds at 1.0x
+  const BASE_DURATION = 2.95; // exact duration matching original intro clip
 
   const state = { ...DEFAULTS };
   let playing = false;
   let recording = false;
-  let progress = 1.0; // 0..1 (default to final frame so logo is immediately visible)
+  let progress = 1.0;
   let rafId = null;
   let lastFrameTime = 0;
 
-  // Audio state
+  // Audio state (loads intro.mp3 with fallback)
   let audioCtx = null;
-  let scheduledTimers = [];
+  let audioBuffer = null;
+  let audioLoading = null;
+  let activeSource = null;
 
   // Elements
   const canvas = document.getElementById('stageCanvas');
@@ -51,6 +53,8 @@
 
   const inputLeft = document.getElementById('inputLeft');
   const inputRight = document.getElementById('inputRight');
+  const inputSub = document.getElementById('inputSub');
+  const inputRec = document.getElementById('inputRec');
   const animGroup = document.getElementById('animGroup');
   const ratioGroup = document.getElementById('ratioGroup');
 
@@ -64,26 +68,27 @@
   const swatchBg = document.getElementById('swatchBg');
 
   const rangeSize = document.getElementById('rangeSize');
-  const rangeRadius = document.getElementById('rangeRadius');
   const rangeSpeed = document.getElementById('rangeSpeed');
   const valSize = document.getElementById('valSize');
-  const valRadius = document.getElementById('valRadius');
   const valSpeed = document.getElementById('valSpeed');
 
   const btnExportVideo = document.getElementById('btnExportVideo');
   const exportVideoLabel = document.getElementById('exportVideoLabel');
   const btnExportPng = document.getElementById('btnExportPng');
-  const btnLayout = document.getElementById('btnLayout');
-  const layoutLabel = document.getElementById('layoutLabel');
   const btnReset = document.getElementById('btnReset');
 
   function getDuration() {
-    return BASE_DURATION / (state.speed / 100);
+    const base = state.anim === 'logo' ? 1.15 : BASE_DURATION;
+    return base / (state.speed / 100);
   }
 
-  // Easing helpers
+  // Math & easing helpers
   function clamp01(v) {
     return v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
   }
 
   function easeOutCubic(t) {
@@ -91,21 +96,24 @@
     return 1 - Math.pow(1 - t, 3);
   }
 
-  function easeOutBack(t) {
+  function easeInCubic(t) {
     t = clamp01(t);
-    const c1 = 1.9;
-    const c3 = c1 + 1;
-    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    return t * t * t;
   }
 
-  function easeInOutQuad(t) {
+  function easeInOutCubic(t) {
     t = clamp01(t);
-    return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   }
 
-  // Rounded rect helper
+  function easeOutBack(t, overshoot = 1.70158) {
+    t = clamp01(t);
+    const c3 = overshoot + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + overshoot * Math.pow(t - 1, 2);
+  }
+
   function roundRectPath(c, x, y, w, h, r) {
-    const rad = Math.min(r, w / 2, h / 2);
+    const rad = Math.max(0, Math.min(r, w / 2, h / 2));
     c.beginPath();
     c.moveTo(x + rad, y);
     c.arcTo(x + w, y, x + w, y + h, rad);
@@ -115,7 +123,7 @@
     c.closePath();
   }
 
-  // Procedural Web Audio API iconic drum groove
+  // Audio Engine (loads real intro.mp3)
   function ensureAudioCtx() {
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -127,353 +135,495 @@
     return audioCtx;
   }
 
-  function makeNoiseBuffer(ac, dur) {
-    const len = Math.floor(ac.sampleRate * dur);
-    const buf = ac.createBuffer(1, len, ac.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = Math.random() * 2 - 1;
+  async function loadAudioBuffer() {
+    if (audioBuffer) return audioBuffer;
+    if (audioLoading) return audioLoading;
+    audioLoading = (async () => {
+      try {
+        const res = await fetch('intro.mp3');
+        if (!res.ok) return null;
+        const arr = await res.arrayBuffer();
+        const ac = ensureAudioCtx();
+        audioBuffer = await ac.decodeAudioData(arr);
+        return audioBuffer;
+      } catch {
+        return null;
+      }
+    })();
+    return audioLoading;
+  }
+
+  function stopAudio() {
+    if (activeSource) {
+      try { activeSource.stop(); } catch {}
+      try { activeSource.disconnect(); } catch {}
+      activeSource = null;
     }
-    return buf;
   }
 
-  function triggerKick(ac, dest, t, gainVal = 0.95) {
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(145, t);
-    osc.frequency.exponentialRampToValueAtTime(42, t + 0.085);
-    gain.gain.setValueAtTime(gainVal, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start(t);
-    osc.stop(t + 0.25);
-
-    // Subtle beater click
-    const clickOsc = ac.createOscillator();
-    const clickGain = ac.createGain();
-    clickOsc.type = 'triangle';
-    clickOsc.frequency.setValueAtTime(900, t);
-    clickOsc.frequency.exponentialRampToValueAtTime(120, t + 0.015);
-    clickGain.gain.setValueAtTime(gainVal * 0.28, t);
-    clickGain.gain.exponentialRampToValueAtTime(0.001, t + 0.02);
-    clickOsc.connect(clickGain);
-    clickGain.connect(dest);
-    clickOsc.start(t);
-    clickOsc.stop(t + 0.025);
-  }
-
-  function triggerSnare(ac, dest, t, gainVal = 0.72) {
-    // Noise snap
-    const noise = ac.createBufferSource();
-    noise.buffer = makeNoiseBuffer(ac, 0.2);
-    const hp = ac.createBiquadFilter();
-    hp.type = 'bandpass';
-    hp.frequency.setValueAtTime(1850, t);
-    hp.Q.setValueAtTime(0.85, t);
-    const nGain = ac.createGain();
-    nGain.gain.setValueAtTime(gainVal, t);
-    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-    noise.connect(hp);
-    hp.connect(nGain);
-    nGain.connect(dest);
-    noise.start(t);
-    noise.stop(t + 0.17);
-
-    // Body tone
-    const osc = ac.createOscillator();
-    const oGain = ac.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(210, t);
-    osc.frequency.exponentialRampToValueAtTime(130, t + 0.06);
-    oGain.gain.setValueAtTime(gainVal * 0.55, t);
-    oGain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-    osc.connect(oGain);
-    oGain.connect(dest);
-    osc.start(t);
-    osc.stop(t + 0.1);
-  }
-
-  function triggerHiHat(ac, dest, t, open = false, gainVal = 0.26) {
-    const dur = open ? 0.22 : 0.055;
-    const noise = ac.createBufferSource();
-    noise.buffer = makeNoiseBuffer(ac, dur + 0.02);
-    const hp = ac.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(open ? 6500 : 8200, t);
-    const gain = ac.createGain();
-    gain.gain.setValueAtTime(gainVal, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    noise.connect(hp);
-    hp.connect(gain);
-    gain.connect(dest);
-    noise.start(t);
-    noise.stop(t + dur + 0.01);
-  }
-
-  function triggerCrash(ac, dest, t, gainVal = 0.35) {
-    const dur = 0.75;
-    const noise = ac.createBufferSource();
-    noise.buffer = makeNoiseBuffer(ac, dur);
-    const hp = ac.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(4800, t);
-    const gain = ac.createGain();
-    gain.gain.setValueAtTime(gainVal, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    noise.connect(hp);
-    hp.connect(gain);
-    gain.connect(dest);
-    noise.start(t);
-    noise.stop(t + dur);
-  }
-
-  function scheduleDrumIntro(destNode, startProgress = 0) {
+  async function startAudio(destNode, startProgress = 0) {
+    stopAudio();
     if (!state.sound) return;
     const ac = ensureAudioCtx();
-    const dest = destNode || ac.destination;
-    const dur = getDuration();
-    const step = (dur * 0.68) / 16; // 16-step funky groove over first 68% of clip
-    const offsetSec = startProgress * dur;
-    const now = ac.currentTime + 0.02;
+    const buf = await loadAudioBuffer();
+    if (!buf) return;
 
-    // 16-step funky groove pattern (classic tight drum intro feel)
-    const pattern = [
-      { s: 0,  kick: 0.95, hh: 0.25 },
-      { s: 2,  hh: 0.20 },
-      { s: 3,  kick: 0.70 },
-      { s: 4,  snare: 0.78, hh: 0.24 },
-      { s: 6,  kick: 0.80, openHH: 0.25 },
-      { s: 7,  snare: 0.28 },
-      { s: 8,  kick: 0.92, hh: 0.24 },
-      { s: 9,  snare: 0.25 },
-      { s: 10, kick: 0.85, hh: 0.22 },
-      { s: 11, hh: 0.26 },
-      { s: 12, snare: 0.86, hh: 0.28 },
-      { s: 14, kick: 0.75, openHH: 0.26 },
-      { s: 15, snare: 0.42 },
-      { s: 16, kick: 1.0, crash: 0.36 },
-    ];
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    const rate = state.speed / 100;
+    src.playbackRate.value = rate;
 
-    for (const hit of pattern) {
-      const hitTime = hit.s * step;
-      if (hitTime < offsetSec - 0.02) continue;
-      const t = now + (hitTime - offsetSec);
-      if (hit.kick) triggerKick(ac, dest, t, hit.kick);
-      if (hit.snare) triggerSnare(ac, dest, t, hit.snare);
-      if (hit.hh) triggerHiHat(ac, dest, t, false, hit.hh);
-      if (hit.openHH) triggerHiHat(ac, dest, t, true, hit.openHH);
-      if (hit.crash) triggerCrash(ac, dest, t, hit.crash);
+    if (destNode) {
+      src.connect(destNode);
     }
+    src.connect(ac.destination);
+
+    const startOffset = state.anim === 'logo'
+      ? Math.min(buf.duration - 0.05, 1.80 + startProgress * 1.15)
+      : Math.min(buf.duration - 0.05, startProgress * BASE_DURATION);
+
+    src.start(0, Math.max(0, startOffset));
+    activeSource = src;
   }
 
-  function clearAudioTimers() {
-    for (const id of scheduledTimers) clearTimeout(id);
-    scheduledTimers = [];
-  }
-
-  // Render single frame at normalized progress p in [0, 1]
-  function renderFrame(p) {
-    const W = canvas.width;
-    const H = canvas.height;
-
-    // Background
-    ctx.save();
-    ctx.fillStyle = state.colorBg;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle rhythmic flash pulse on drum hits during intro
-    const beatFlash =
-      (p > 0.16 && p < 0.21 ? (1 - Math.abs(p - 0.185) / 0.025) * 0.05 : 0) +
-      (p > 0.48 && p < 0.54 ? (1 - Math.abs(p - 0.51) / 0.03) * 0.06 : 0) +
-      (p > 0.66 && p < 0.74 ? (1 - Math.abs(p - 0.70) / 0.04) * 0.08 : 0);
-
-    if (beatFlash > 0) {
-      ctx.fillStyle = `rgba(255, 255, 255, ${beatFlash.toFixed(3)})`;
-      ctx.fillRect(0, 0, W, H);
-    }
-
-    const leftText = state.left || ' ';
-    const rightText = state.right || ' ';
-
-    // Dynamic base font size scaled to canvas
-    const minDim = Math.min(W, H);
-    let fontSize = Math.round(minDim * 0.175 * (state.size / 100));
-    const fontFamily = '"Arial Black", "Helvetica Neue", "Inter", "Noto Sans TC", "PingFang TC", sans-serif';
-    ctx.font = `900 ${fontSize}px ${fontFamily}`;
-
-    let leftW = ctx.measureText(leftText).width;
-    let rightW = ctx.measureText(rightText).width;
-
-    // Auto-fit if text overflows width
-    const padX = fontSize * 0.20;
-    const padY = fontSize * 0.13;
-    const gap = fontSize * 0.12;
-    const maxContentW = W * 0.86;
-    const totalW = state.vertical
-      ? Math.max(leftW, rightW + padX * 2)
-      : leftW + gap + rightW + padX * 2;
-
-    if (totalW > maxContentW && totalW > 0) {
-      const shrink = maxContentW / totalW;
-      fontSize = Math.max(24, Math.floor(fontSize * shrink));
-      ctx.font = `900 ${fontSize}px ${fontFamily}`;
-      leftW = ctx.measureText(leftText).width;
-      rightW = ctx.measureText(rightText).width;
-    }
-
-    const finalPadX = fontSize * 0.19;
-    const finalPadY = fontSize * 0.13;
-    const finalGap = fontSize * 0.11;
-    const badgeW = rightW + finalPadX * 2;
-    const badgeH = fontSize + finalPadY * 2;
-    const radius = (state.radius / 16) * (fontSize * 0.13);
-
-    // Compute final positions centered on canvas
-    let leftX, leftY, badgeX, badgeY, rightX, rightY;
-    if (!state.vertical) {
-      const fullW = leftW + finalGap + badgeW;
-      const startX = (W - fullW) / 2;
-      leftX = startX;
-      leftY = H / 2;
-      badgeX = startX + leftW + finalGap;
-      badgeY = H / 2 - badgeH / 2;
-      rightX = badgeX + finalPadX;
-      rightY = H / 2;
-    } else {
-      const vGap = fontSize * 0.22;
-      const fullH = fontSize + vGap + badgeH;
-      const topY = (H - fullH) / 2;
-      leftX = (W - leftW) / 2;
-      leftY = topY + fontSize / 2;
-      badgeX = (W - badgeW) / 2;
-      badgeY = topY + fontSize + vGap;
-      rightX = badgeX + finalPadX;
-      rightY = badgeY + badgeH / 2;
-    }
-
-    // Animation parameters per style
-    // Timeline:
-    // 0.00 - 0.15: anticipation dark beat
-    // 0.15 - 0.42: left text entrance
-    // 0.44 - 0.72: right badge slam/lock-in (peak impact at 0.68)
-    // 0.72 - 1.00: clean hold + subtle gloss sweep
-    let leftAlpha = 1, leftScale = 1, leftOx = 0, leftOy = 0;
-    let rightAlpha = 1, rightScale = 1, rightOx = 0, rightOy = 0;
-    let stageScale = 1, shakeX = 0, shakeY = 0;
-    let glitchOffset = 0;
-    let sheenT = -1;
-
-    if (p < 0.995) {
-      const tLeft = clamp01((p - 0.14) / 0.22);
-      const tRight = clamp01((p - 0.46) / 0.22);
-      const tImpact = clamp01((p - 0.67) / 0.08);
-      sheenT = p > 0.72 && p < 0.92 ? (p - 0.72) / 0.20 : -1;
-
-      if (state.anim === 'classic') {
-        leftAlpha = easeOutCubic(tLeft);
-        leftScale = 0.55 + 0.45 * easeOutBack(tLeft);
-        rightAlpha = easeOutCubic(tRight);
-        rightScale = 1.65 - 0.65 * easeOutBack(tRight);
-        if (p >= 0.66 && p <= 0.74) {
-          const decay = 1 - tImpact;
-          shakeX = Math.sin(p * 420) * 7 * decay;
-          shakeY = Math.cos(p * 370) * 5 * decay;
-        }
-      } else if (state.anim === 'slide') {
-        leftAlpha = easeOutCubic(tLeft);
-        leftOx = -(1 - easeOutCubic(tLeft)) * (W * 0.18);
-        rightAlpha = easeOutCubic(tRight);
-        rightOx = (1 - easeOutBack(tRight)) * (W * 0.22);
-      } else if (state.anim === 'glitch') {
-        leftAlpha = tLeft > 0 ? (tLeft < 0.35 ? (Math.sin(p * 260) > 0 ? 1 : 0.2) : 1) : 0;
-        rightAlpha = tRight > 0 ? (tRight < 0.4 ? (Math.cos(p * 310) > 0 ? 1 : 0.15) : 1) : 0;
-        if ((p > 0.15 && p < 0.34) || (p > 0.47 && p < 0.71)) {
-          glitchOffset = Math.sin(p * 520) * 9;
-          shakeX = Math.cos(p * 410) * 4;
-        }
-      } else if (state.anim === 'zoom') {
-        leftAlpha = easeOutCubic(tLeft);
-        rightAlpha = easeOutCubic(tRight);
-        stageScale = 0.78 + 0.22 * easeInOutQuad(clamp01((p - 0.12) / 0.60));
-        rightScale = 0.3 + 0.7 * easeOutBack(tRight);
-      }
-    }
-
-    // Apply stage transform
-    ctx.translate(W / 2 + shakeX, H / 2 + shakeY);
-    ctx.scale(stageScale, stageScale);
-    ctx.translate(-W / 2, -H / 2);
-
+  // =========================================================
+  // STAGE 1: ● REC Blinking & Vertical Drop-Squash (0.00 - 0.85s)
+  // =========================================================
+  function drawStageRec(t, W, H, unit) {
+    const recText = (state.rec || 'REC').trim() || 'REC';
+    const fontSize = unit * 0.135;
+    const font = `800 ${fontSize}px "Helvetica Neue", Arial, "Inter", "Noto Sans TC", sans-serif`;
+    ctx.font = font;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
 
-    // Draw Left Text
-    if (leftAlpha > 0.001) {
+    const textW = ctx.measureText(recText).width;
+    const dotR = fontSize * 0.36;
+    const gap = fontSize * 0.24;
+    const totalW = dotR * 2 + gap + textW;
+    const cx = W / 2;
+    const cy = H / 2;
+
+    // Fade in 0.00 -> 0.22
+    const fadeIn = t < 0.22 ? lerp(0.45, 1.0, easeOutCubic(t / 0.22)) : 1.0;
+
+    // Dot blink schedule matching reference clip:
+    // OFF 0.00-0.28, ON 0.28-0.50, OFF 0.50-0.65, ON 0.65-0.85
+    const dotOn = (t >= 0.28 && t < 0.50) || (t >= 0.65);
+
+    // Drop & squash transition 0.76 -> 0.85
+    const dropT = clamp01((t - 0.76) / 0.09);
+    const dropY = easeInCubic(dropT) * (unit * 0.16);
+    const scaleY = lerp(1.0, 0.22, easeInCubic(dropT));
+    const scaleX = lerp(1.0, 1.25, easeInCubic(dropT));
+    const alpha = fadeIn * lerp(1.0, 0.15, easeInCubic(dropT));
+
+    ctx.save();
+    ctx.translate(cx, cy + dropY);
+    ctx.scale(scaleX, scaleY);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = state.colorBadge;
+
+    // Subtle vertical motion-blur ghost during drop
+    if (dropT > 0.05) {
       ctx.save();
-      ctx.globalAlpha = leftAlpha;
-      const cx = leftX + leftW / 2 + leftOx;
-      const cy = leftY + leftOy;
-      ctx.translate(cx, cy);
-      ctx.scale(leftScale, leftScale);
-      ctx.translate(-leftW / 2, 0);
-
-      if (glitchOffset !== 0) {
-        ctx.fillStyle = 'rgba(255, 60, 60, 0.7)';
-        ctx.fillText(leftText, -glitchOffset, 0);
-        ctx.fillStyle = 'rgba(60, 220, 255, 0.7)';
-        ctx.fillText(leftText, glitchOffset, 0);
+      ctx.globalAlpha = alpha * 0.35;
+      for (const dy of [-10, -5, 5]) {
+        if (dotOn) {
+          ctx.beginPath();
+          ctx.arc(-totalW / 2 + dotR, dy, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillText(recText, -totalW / 2 + dotR * 2 + gap, dy);
       }
-
-      ctx.fillStyle = state.colorLeft;
-      ctx.fillText(leftText, 0, 0);
       ctx.restore();
     }
 
-    // Draw Right Badge + Text
-    if (rightAlpha > 0.001) {
-      ctx.save();
-      ctx.globalAlpha = rightAlpha;
-      const bcx = badgeX + badgeW / 2 + rightOx;
-      const bcy = badgeY + badgeH / 2 + rightOy;
-      ctx.translate(bcx, bcy);
-      ctx.scale(rightScale, rightScale);
-      ctx.translate(-badgeW / 2, -badgeH / 2);
+    if (dotOn) {
+      ctx.beginPath();
+      ctx.arc(-totalW / 2 + dotR, 0, dotR, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-      if (glitchOffset !== 0) {
-        ctx.fillStyle = 'rgba(255, 144, 0, 0.45)';
-        roundRectPath(ctx, glitchOffset, 0, badgeW, badgeH, radius);
-        ctx.fill();
+    ctx.fillText(recText, -totalW / 2 + dotR * 2 + gap, fontSize * 0.03);
+    ctx.restore();
+  }
+
+  // =========================================================
+  // STAGE 2: Laptop + Upload Circle Arrow (0.85 - 1.48s)
+  // =========================================================
+  function drawStageLaptop(t, W, H, unit) {
+    const cx = W / 2;
+    const cy = H / 2;
+    const lw = unit * 0.34;
+    const lh = unit * 0.22;
+    const baseW = lw * 1.24;
+    const strokeW = Math.max(4, unit * 0.015);
+    const baseY = cy + lh / 2;
+
+    // 0.85-0.94: unfold laptop
+    const openT = easeOutBack(clamp01((t - 0.85) / 0.09), 1.1);
+    // 0.94-1.06: circle rises inside screen
+    const circleRiseT = easeOutCubic(clamp01((t - 0.94) / 0.11));
+    // 1.04-1.15: arrow punches up inside circle
+    const arrowT = easeOutBack(clamp01((t - 1.04) / 0.11), 1.3);
+    // 1.34-1.48: laptop walls collapse & morph into play circle
+    const collapseT = easeInCubic(clamp01((t - 1.34) / 0.14));
+
+    ctx.save();
+
+    // Laptop frame (screen + base)
+    const wallAlpha = 1 - collapseT;
+    if (wallAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = wallAlpha;
+      ctx.strokeStyle = state.colorBadge;
+      ctx.fillStyle = state.colorBadge;
+      ctx.lineWidth = strokeW;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      const curH = lh * Math.max(0.05, openT) * (1 - collapseT * 0.35);
+      const curW = lw * (1 - collapseT * 0.45);
+      const sx = cx - curW / 2;
+      const sy = baseY - curH;
+
+      // Screen frame
+      roundRectPath(ctx, sx, sy, curW, curH, strokeW * 1.3);
+      ctx.stroke();
+
+      // Laptop base bar
+      const curBaseW = baseW * (1 - collapseT * 0.55);
+      roundRectPath(ctx, cx - curBaseW / 2, baseY - strokeW * 0.25, curBaseW, strokeW * 1.45, strokeW * 0.7);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Solid orange circle + black upload arrow inside
+    if (t >= 0.93) {
+      const circleR = unit * 0.078 * lerp(1.0, 0.92, collapseT);
+      const screenClipTop = baseY - lh + strokeW * 0.6;
+      const screenClipBottom = baseY - strokeW * 0.4;
+
+      ctx.save();
+      if (collapseT < 0.15) {
+        ctx.beginPath();
+        ctx.rect(cx - lw / 2, screenClipTop, lw, screenClipBottom - screenClipTop);
+        ctx.clip();
       }
 
-      // Badge fill
+      const startY = baseY + circleR * 0.85;
+      const targetY = cy + lh * 0.05;
+      const curY = lerp(startY, targetY, circleRiseT);
+
+      ctx.translate(cx, curY);
+
+      // Motion blur vertical smear during collapse->morph
+      if (collapseT > 0.2) {
+        const stretch = 1 + collapseT * 0.38;
+        ctx.scale(1 / Math.sqrt(stretch), stretch);
+      }
+
+      // Solid circle
       ctx.fillStyle = state.colorBadge;
-      roundRectPath(ctx, 0, 0, badgeW, badgeH, radius);
+      ctx.beginPath();
+      ctx.arc(0, 0, circleR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle glossy sheen sweep on lock-in
-      if (sheenT >= 0 && sheenT <= 1) {
+      // Black upward upload arrow inside circle
+      if (t >= 1.02) {
         ctx.save();
-        roundRectPath(ctx, 0, 0, badgeW, badgeH, radius);
+        ctx.beginPath();
+        ctx.arc(0, 0, circleR * 0.96, 0, Math.PI * 2);
         ctx.clip();
-        const sx = -badgeW * 0.4 + sheenT * (badgeW * 1.8);
-        const grad = ctx.createLinearGradient(sx - 40, 0, sx + 40, badgeH);
-        grad.addColorStop(0, 'rgba(255,255,255,0)');
-        grad.addColorStop(0.5, 'rgba(255,255,255,0.28)');
-        grad.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, badgeW, badgeH);
+
+        const arrowOffsetY = lerp(circleR * 1.5, 0, arrowT);
+        ctx.translate(0, arrowOffsetY);
+        ctx.rotate(collapseT * Math.PI * 0.5); // rotates toward play triangle!
+
+        ctx.fillStyle = state.colorBg;
+        const aw = circleR * 0.92;
+        const ah = circleR * 0.96;
+        // Arrowhead + stem
+        ctx.beginPath();
+        ctx.moveTo(0, -ah * 0.58);
+        ctx.lineTo(aw * 0.56, ah * 0.06);
+        ctx.lineTo(aw * 0.24, ah * 0.06);
+        ctx.lineTo(aw * 0.24, ah * 0.62);
+        ctx.lineTo(-aw * 0.24, ah * 0.62);
+        ctx.lineTo(-aw * 0.24, ah * 0.06);
+        ctx.lineTo(-aw * 0.56, ah * 0.06);
+        ctx.closePath();
+        ctx.fill();
         ctx.restore();
       }
 
-      // Badge text
-      ctx.fillStyle = state.colorRight;
-      ctx.fillText(rightText, finalPadX, badgeH / 2 + fontSize * 0.02);
       ctx.restore();
     }
 
     ctx.restore();
+  }
+
+  // =========================================================
+  // STAGE 3: Play Button + Cursor Click (1.48 - 1.98s)
+  // =========================================================
+  function drawStagePlay(t, W, H, unit) {
+    const cx = W / 2;
+    const cy = H / 2;
+    const r = unit * 0.095;
+    const strokeW = Math.max(3.5, unit * 0.012);
+
+    const enterT = easeOutCubic(clamp01((t - 1.48) / 0.08));
+    // Cursor moves in from bottom-right 1.48 -> 1.80
+    const cursorMoveT = easeInOutCubic(clamp01((t - 1.50) / 0.30));
+    // Click compression 1.80 -> 1.91
+    const clickT = clamp01((t - 1.80) / 0.11);
+    const clickScale = clickT > 0
+      ? (clickT < 0.45 ? lerp(1.0, 0.86, clickT / 0.45) : lerp(0.86, 1.06, (clickT - 0.45) / 0.55))
+      : 1.0;
+    // Exit 1.92 -> 1.98
+    const exitT = clamp01((t - 1.92) / 0.06);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.globalAlpha = enterT * (1 - exitT);
+
+    // Play circle + triangle
+    ctx.save();
+    ctx.scale(clickScale * lerp(0.85, 1.0, enterT) * lerp(1.0, 1.25, exitT),
+              clickScale * lerp(0.85, 1.0, enterT) * lerp(1.0, 1.25, exitT));
+
+    ctx.strokeStyle = state.colorBadge;
+    ctx.lineWidth = strokeW;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Solid play triangle
+    ctx.fillStyle = state.colorBadge;
+    const triR = r * 0.44;
+    ctx.beginPath();
+    ctx.moveTo(-triR * 0.58, -triR * 0.85);
+    ctx.lineTo(triR * 1.02, 0);
+    ctx.lineTo(-triR * 0.58, triR * 0.85);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Outlined orange mouse cursor pointer moving to center
+    const startX = r * 1.45;
+    const startY = r * 1.45;
+    const endX = r * 0.16;
+    const endY = r * 0.18;
+    const curX = lerp(startX, endX, cursorMoveT);
+    const curY = lerp(startY, endY, cursorMoveT);
+    const cSize = unit * 0.068 * (clickT > 0 && clickT < 0.5 ? 0.9 : 1.0);
+
+    ctx.save();
+    ctx.translate(curX, curY);
+    ctx.fillStyle = state.colorBg;
+    ctx.strokeStyle = state.colorBadge;
+    ctx.lineWidth = Math.max(2.5, unit * 0.008);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, cSize * 1.12);
+    ctx.lineTo(cSize * 0.30, cSize * 0.84);
+    ctx.lineTo(cSize * 0.54, cSize * 1.26);
+    ctx.lineTo(cSize * 0.72, cSize * 1.16);
+    ctx.lineTo(cSize * 0.48, cSize * 0.74);
+    ctx.lineTo(cSize * 0.86, cSize * 0.74);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  // =========================================================
+  // STAGE 4: Iconic Logo Reveal + Badge Swing + Wide Subtitle (1.98 - 2.95s)
+  // =========================================================
+  function drawStageLogo(t, W, H, unit) {
+    const leftText = state.left || ' ';
+    const rightText = state.right || ' ';
+    const subText = (state.sub || '').trim();
+
+    let fontSize = Math.round(unit * 0.185 * (state.size / 100));
+    const fontFamily = '"Helvetica Neue", Arial, "Inter", "Noto Sans TC", "PingFang TC", sans-serif';
+    ctx.font = `800 ${fontSize}px ${fontFamily}`;
+
+    let leftW = ctx.measureText(leftText).width;
+    let rightW = ctx.measureText(rightText).width;
+
+    const calcMetrics = (fs) => {
+      ctx.font = `800 ${fs}px ${fontFamily}`;
+      const lw = ctx.measureText(leftText).width;
+      const rw = ctx.measureText(rightText).width;
+      const padX = fs * 0.135;
+      const padY = fs * 0.105;
+      const gap = fs * 0.08;
+      const bw = rw + padX * 2;
+      const bh = fs + padY * 2;
+      return { lw, rw, padX, padY, gap, bw, bh, fullW: lw + gap + bw };
+    };
+
+    let m = calcMetrics(fontSize);
+    const maxW = W * 0.84;
+    if (m.fullW > maxW && m.fullW > 0) {
+      fontSize = Math.max(24, Math.floor(fontSize * (maxW / m.fullW)));
+      m = calcMetrics(fontSize);
+    }
+
+    const radius = fontSize * 0.115;
+    const subFontSize = Math.max(12, Math.round(fontSize * 0.295));
+    const subGap = subText ? fontSize * 0.36 : 0;
+    const totalBlockH = m.bh + (subText ? subGap + subFontSize : 0);
+
+    const startX = (W - m.fullW) / 2;
+    const topY = (H - totalBlockH) / 2;
+    const logoCenterY = topY + m.bh / 2;
+    const badgeX = startX + m.lw + m.gap;
+    const badgeY = topY;
+
+    // Local timeline inside Stage 4 (0.00s -> 0.97s)
+    const lt = Math.max(0, t - 1.98);
+    // Left text wipe reveal: 0.00 -> 0.25s
+    const wipeT = easeOutCubic(clamp01(lt / 0.25));
+    // Subtitle reveal: 0.04 -> 0.34s
+    const subRevealT = easeOutCubic(clamp01((lt - 0.04) / 0.30));
+    // Right badge swing-lock: 0.20 -> 0.42s
+    const badgeT = clamp01((lt - 0.20) / 0.22);
+
+    ctx.save();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+
+    // 1. Left Text with left-to-right wipe + orange leading slash
+    if (wipeT > 0.001) {
+      const clipW = m.lw * wipeT;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(startX - 8, topY - 12, clipW + 8, m.bh + 24);
+      ctx.clip();
+
+      ctx.font = `800 ${fontSize}px ${fontFamily}`;
+      ctx.fillStyle = state.colorLeft;
+      ctx.fillText(leftText, startX, logoCenterY + fontSize * 0.03);
+      ctx.restore();
+
+      // Leading-edge orange accent during active wipe (matches frames 25-27!)
+      if (wipeT > 0.02 && wipeT < 0.98) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(startX + clipW - fontSize * 0.14, topY - 8, fontSize * 0.16, m.bh + 16);
+        ctx.clip();
+        ctx.font = `800 ${fontSize}px ${fontFamily}`;
+        ctx.fillStyle = state.colorBadge;
+        ctx.fillText(leftText, startX, logoCenterY + fontSize * 0.03);
+        ctx.restore();
+      }
+    }
+
+    // 2. Right Badge with snappy rotational swing-in & motion blur
+    if (badgeT > 0.001) {
+      const bScale = badgeT < 1 ? lerp(0.75, 1.0, easeOutBack(badgeT, 1.4)) : 1.0;
+      const bAngle = badgeT < 1
+        ? (badgeT < 0.65
+          ? lerp(-0.24, 0.045, easeOutCubic(badgeT / 0.65))
+          : lerp(0.045, 0, (badgeT - 0.65) / 0.35))
+        : 0;
+      const bAlpha = clamp01(badgeT / 0.25);
+
+      const drawBadge = (alpha, angleOffset, xOffset) => {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(badgeX + m.bw / 2 + xOffset, badgeY + m.bh / 2);
+        ctx.rotate(bAngle + angleOffset);
+        ctx.scale(bScale, bScale);
+        ctx.translate(-m.bw / 2, -m.bh / 2);
+
+        ctx.fillStyle = state.colorBadge;
+        roundRectPath(ctx, 0, 0, m.bw, m.bh, radius);
+        ctx.fill();
+
+        ctx.font = `800 ${fontSize}px ${fontFamily}`;
+        ctx.fillStyle = state.colorRight;
+        ctx.fillText(rightText, m.padX, m.bh / 2 + fontSize * 0.03);
+        ctx.restore();
+      };
+
+      // Motion-blur trails while swinging
+      if (badgeT > 0.05 && badgeT < 0.78) {
+        drawBadge(bAlpha * 0.24, -0.09, -6);
+        drawBadge(bAlpha * 0.16, -0.15, -12);
+      }
+      drawBadge(bAlpha, 0, 0);
+    }
+
+    // 3. Wide-tracked Subtitle ("c o m m u n i t y") aligned across logo width
+    if (subText && subRevealT > 0.001) {
+      const chars = Array.from(subText);
+      ctx.font = `600 ${subFontSize}px ${fontFamily}`;
+      const subY = topY + m.bh + subGap + subFontSize * 0.35;
+
+      // Spread characters cleanly across ~92% of logo width
+      const targetSpan = m.fullW * 0.94;
+      const totalCharsW = chars.reduce((acc, ch) => acc + ctx.measureText(ch).width, 0);
+      const spacing = chars.length > 1
+        ? Math.max(subFontSize * 0.18, (targetSpan - totalCharsW) / (chars.length - 1))
+        : 0;
+      const actualSpan = totalCharsW + spacing * Math.max(0, chars.length - 1);
+      let cursorX = W / 2 - actualSpan / 2;
+
+      const visibleCount = Math.ceil(chars.length * subRevealT);
+      ctx.fillStyle = state.colorLeft;
+
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        const cw = ctx.measureText(ch).width;
+        if (i < visibleCount) {
+          const charAlpha = i === visibleCount - 1
+            ? clamp01((subRevealT * chars.length) - i)
+            : 1;
+          ctx.save();
+          ctx.globalAlpha = charAlpha;
+          ctx.fillText(ch, cursorX, subY);
+          ctx.restore();
+        }
+        cursorX += cw + spacing;
+      }
+    }
+
+    ctx.restore();
+  }
+
+  // Master frame renderer
+  function renderFrame(p) {
+    const W = canvas.width;
+    const H = canvas.height;
+    const unit = Math.min(W, H);
+
+    ctx.fillStyle = state.colorBg;
+    ctx.fillRect(0, 0, W, H);
+
+    if (state.anim === 'logo') {
+      // Map 0..1 directly to Stage 4 (1.98 -> 2.95s)
+      const t = 1.98 + p * (BASE_DURATION - 1.98);
+      drawStageLogo(t, W, H, unit);
+      return;
+    }
+
+    const t = p * BASE_DURATION;
+    if (t < 0.85) {
+      drawStageRec(t, W, H, unit);
+    } else if (t < 1.48) {
+      drawStageLaptop(t, W, H, unit);
+    } else if (t < 1.98) {
+      drawStagePlay(t, W, H, unit);
+    } else {
+      drawStageLogo(t, W, H, unit);
+    }
   }
 
   function syncUI() {
@@ -486,9 +636,7 @@
     swatchRight.style.background = state.colorRight;
     swatchBg.style.background = state.colorBg;
     valSize.textContent = `${state.size}%`;
-    valRadius.textContent = `${state.radius}px`;
     valSpeed.textContent = `${(state.speed / 100).toFixed(1)}x`;
-    layoutLabel.textContent = state.vertical ? '直排' : '橫排';
     btnSound.classList.toggle('active', state.sound);
   }
 
@@ -498,17 +646,17 @@
       cancelAnimationFrame(rafId);
       rafId = null;
     }
-    clearAudioTimers();
+    stopAudio();
     syncUI();
   }
 
-  function startPlayback(fromStart = false, audioDest = null, onComplete = null) {
+  async function startPlayback(fromStart = false, audioDest = null, onComplete = null) {
     if (fromStart || progress >= 0.995) {
       progress = 0;
     }
     playing = true;
+    await startAudio(audioDest, progress);
     lastFrameTime = performance.now();
-    scheduleDrumIntro(audioDest, progress);
     syncUI();
 
     function loop(now) {
@@ -522,6 +670,7 @@
       if (progress >= 1) {
         playing = false;
         rafId = null;
+        stopAudio();
         syncUI();
         if (onComplete) onComplete();
         return;
@@ -541,7 +690,7 @@
     renderFrame(progress);
   }
 
-  // Export WebM video with synthesized audio
+  // Export WebM video with original audio track
   async function exportVideo() {
     if (recording) return;
     if (typeof MediaRecorder === 'undefined') {
@@ -556,11 +705,12 @@
     exportVideoLabel.textContent = '錄製中…';
 
     try {
+      await loadAudioBuffer();
       const videoStream = canvas.captureStream(60);
       let combinedStream = videoStream;
       let audioDest = null;
 
-      if (state.sound) {
+      if (state.sound && audioBuffer) {
         const ac = ensureAudioCtx();
         audioDest = ac.createMediaStreamDestination();
         combinedStream = new MediaStream([
@@ -575,7 +725,10 @@
         'video/webm',
       ];
       const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-      const recorder = new MediaRecorder(combinedStream, mimeType ? { mimeType, videoBitsPerSecond: 6000000 } : undefined);
+      const recorder = new MediaRecorder(
+        combinedStream,
+        mimeType ? { mimeType, videoBitsPerSecond: 6000000 } : undefined
+      );
       const chunks = [];
 
       recorder.ondataavailable = (e) => {
@@ -587,10 +740,10 @@
       });
 
       recorder.start();
-      startPlayback(true, audioDest, () => {
+      await startPlayback(true, audioDest, () => {
         setTimeout(() => {
           if (recorder.state !== 'inactive') recorder.stop();
-        }, 180);
+        }, 160);
       });
 
       await donePromise;
@@ -627,11 +780,8 @@
   });
 
   btnPlay.addEventListener('click', () => {
-    if (playing) {
-      stopPlayback();
-    } else {
-      startPlayback(false);
-    }
+    if (playing) stopPlayback();
+    else startPlayback(false);
   });
 
   btnReplay.addEventListener('click', () => {
@@ -648,15 +798,13 @@
 
   btnSound.addEventListener('click', () => {
     state.sound = !state.sound;
+    if (!state.sound) stopAudio();
     syncUI();
   });
 
   btnFullscreen.addEventListener('click', () => {
-    if (!document.fullscreenElement) {
-      stageFrame.requestFullscreen?.();
-    } else {
-      document.exitFullscreen?.();
-    }
+    if (!document.fullscreenElement) stageFrame.requestFullscreen?.();
+    else document.exitFullscreen?.();
   });
 
   inputLeft.addEventListener('input', () => {
@@ -666,6 +814,16 @@
 
   inputRight.addEventListener('input', () => {
     state.right = inputRight.value;
+    renderFrame(progress);
+  });
+
+  inputSub.addEventListener('input', () => {
+    state.sub = inputSub.value;
+    renderFrame(progress);
+  });
+
+  inputRec.addEventListener('input', () => {
+    state.rec = inputRec.value;
     renderFrame(progress);
   });
 
@@ -717,21 +875,9 @@
     renderFrame(progress);
   });
 
-  rangeRadius.addEventListener('input', () => {
-    state.radius = Number(rangeRadius.value);
-    syncUI();
-    renderFrame(progress);
-  });
-
   rangeSpeed.addEventListener('input', () => {
     state.speed = Number(rangeSpeed.value);
     syncUI();
-  });
-
-  btnLayout.addEventListener('click', () => {
-    state.vertical = !state.vertical;
-    syncUI();
-    renderFrame(progress);
   });
 
   btnExportVideo.addEventListener('click', exportVideo);
@@ -742,12 +888,13 @@
     Object.assign(state, DEFAULTS);
     inputLeft.value = state.left;
     inputRight.value = state.right;
+    inputSub.value = state.sub;
+    inputRec.value = state.rec;
     colorLeft.value = state.colorLeft;
     colorBadge.value = state.colorBadge;
     colorRight.value = state.colorRight;
     colorBg.value = state.colorBg;
     rangeSize.value = state.size;
-    rangeRadius.value = state.radius;
     rangeSpeed.value = state.speed;
     animGroup.querySelectorAll('.seg-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.anim === state.anim);
@@ -761,7 +908,6 @@
     renderFrame(progress);
   });
 
-  // Spacebar play/pause shortcut
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space' && document.activeElement.tagName !== 'INPUT') {
       e.preventDefault();
