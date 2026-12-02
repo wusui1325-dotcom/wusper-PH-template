@@ -303,6 +303,10 @@ html, body {
   cursor: not-allowed;
 }
 
+.pill-btn.span-2 {
+  grid-column: span 2;
+}
+
 /* Dock */
 .panel {
   background: var(--surface);
@@ -311,7 +315,7 @@ html, body {
   padding: 18px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .field-row {
@@ -324,7 +328,7 @@ html, body {
 .group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .field-head {
@@ -345,14 +349,14 @@ html, body {
 
 input[type="text"] {
   width: 100%;
-  height: 40px;
+  height: 38px;
   padding: 0 14px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--fg);
   font-family: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   outline: none;
   transition: border-color 0.18s ease, background 0.18s ease;
@@ -377,6 +381,10 @@ input[type="text"]:focus {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
+}
+
+.seg-group.cols-2 {
+  grid-template-columns: repeat(2, 1fr);
 }
 
 .seg-group.cols-3 {
@@ -420,20 +428,20 @@ input[type="text"]:focus {
 .color-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  gap: 6px;
 }
 
 .color-chip {
   position: relative;
-  height: 40px;
-  padding: 0 10px;
+  height: 38px;
+  padding: 0 8px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--surface-2);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
   transition: border-color 0.18s ease, background 0.18s ease;
 }
@@ -453,15 +461,15 @@ input[type="text"]:focus {
 }
 
 .swatch {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   border: 1px solid var(--border-strong);
   flex-shrink: 0;
 }
 
 .chip-label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--fg);
 }
@@ -545,9 +553,6 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @media (max-width: 480px) {
-  .seg-btn span {
-    font-size: 11px;
-  }
   .color-grid {
     grid-template-columns: repeat(2, 1fr);
   }
