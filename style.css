@@ -172,6 +172,10 @@ html, body {
   letter-spacing: 0.12em;
 }
 
+.rec-badge[hidden] {
+  display: none !important;
+}
+
 .rec-dot {
   width: 8px;
   height: 8px;
@@ -393,7 +397,7 @@ input[type="text"]:focus {
 
 .seg-btn {
   height: 34px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: none;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -406,6 +410,7 @@ input[type="text"]:focus {
   justify-content: center;
   gap: 5px;
   cursor: pointer;
+  white-space: nowrap;
   transition: background 0.18s ease, color 0.18s ease;
 }
 
@@ -472,6 +477,7 @@ input[type="text"]:focus {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--fg);
+  white-space: nowrap;
 }
 
 /* Sliders */
